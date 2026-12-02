@@ -197,9 +197,12 @@
         return;
       }
 
-      const assignedRole = normalizeStaffRole(resultado.user.app_metadata.role);
+      const assignedRoles = [
+        resultado.user.app_metadata.role,
+        resultado.user.app_metadata.roles
+      ];
       const targetRole = normalizeStaffRole(rol);
-      if (!canAccessStaffRole(resultado.user.email, assignedRole, targetRole)) {
+      if (!canAccessStaffRole(resultado.user.email, assignedRoles, targetRole)) {
         const { error: signOutError } = await supabase.auth.signOut();
         if (signOutError) {
           console.error('No se pudo cerrar la sesión sin permisos:', signOutError.message);

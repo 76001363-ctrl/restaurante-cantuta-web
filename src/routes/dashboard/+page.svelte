@@ -33,12 +33,18 @@
   let adminDateFilter = $state('');
   let newStaffName = $state('');
   let newStaffEmail = $state('');
-  let newStaffRole: StaffRole = $state('mesero');
+  let newStaffRoles: StaffRole[] = $state(['mesero']);
   let staffInviteBusy = $state(false);
   let staffInviteError = $state('');
   let staffInviteSuccess = $state('');
   let polling = false;
   let previousPayments = new Map<string, string>();
+  const staffRoleOptions: { id: StaffRole; label: string }[] = [
+    { id: 'mesero', label: 'Mesero / Moza' },
+    { id: 'cocina', label: 'Cocina' },
+    { id: 'caja', label: 'Caja' },
+    { id: 'admin', label: 'Administrador' }
+  ];
 
   let pendingCount = $derived(orders.filter((order) => order.estado !== 'completed' && order.pagoEstado !== 'paid').length);
   let paidCount = $derived(orders.filter((order) => order.estado !== 'completed' && order.pagoEstado === 'paid').length);
@@ -104,7 +110,7 @@
       polling = true;
       try {
         const [ordersResponse, menuResponse] = await Promise.all([
-          fetch('/api/orders'),
+          fetch(`/api/orders?role=${encodeURIComponent(data.rol)}`),
           fetch('/api/menu/availability')
         ]);
         const [ordersResult, menuResult]: [unknown, unknown] = await Promise.all([
@@ -305,15 +311,22 @@
         body: JSON.stringify({
           nombre: newStaffName,
           correo: newStaffEmail,
-          rol: newStaffRole
+          roles: newStaffRoles
         })
       });
       const result: unknown = await response.json();
       if (!response.ok) throw new Error(readMessage(result, 'No se pudo invitar al miembro del personal.'));
-      staffInviteSuccess = `Se envió una invitación a ${newStaffEmail.trim()}.`;
+      const updatedExisting =
+        typeof result === 'object' &&
+        result !== null &&
+        'updatedExisting' in result &&
+        result.updatedExisting === true;
+      staffInviteSuccess = updatedExisting
+        ? `Se actualizaron los perfiles autorizados de ${newStaffEmail.trim()}.`
+        : `Se envió una invitación a ${newStaffEmail.trim()}.`;
       newStaffName = '';
       newStaffEmail = '';
-      newStaffRole = 'mesero';
+      newStaffRoles = ['mesero'];
     } catch (error) {
       console.error('No se pudo invitar al personal:', error);
       staffInviteError = error instanceof Error ? error.message : 'No se pudo enviar la invitación.';
@@ -548,14 +561,16 @@
           <label>Correo electrónico
             <input bind:value={newStaffEmail} type="email" maxlength="254" autocomplete="email" required />
           </label>
-          <label>Rol
-            <select bind:value={newStaffRole}>
-              <option value="mesero">Mesero</option>
-              <option value="cocina">Cocina</option>
-              <option value="caja">Caja</option>
-              <option value="admin">Administrador</option>
-            </select>
-          </label>
+          <fieldset class="staff-role-options">
+            <legend>Perfiles autorizados</legend>
+            {#each staffRoleOptions as role (role.id)}
+              <label>
+                <input type="checkbox" bind:group={newStaffRoles} value={role.id} />
+                {role.label}
+              </label>
+            {/each}
+            <small>Una cuenta puede tener varios perfiles. Administrador se asigna por separado.</small>
+          </fieldset>
           <button class="button button--primary" type="submit" disabled={staffInviteBusy}>
             {staffInviteBusy ? 'Enviando invitación…' : 'Invitar personal'}
           </button>

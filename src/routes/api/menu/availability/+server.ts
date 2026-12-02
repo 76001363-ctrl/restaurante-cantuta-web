@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit';
 import { menuProducts, type MenuProduct } from '$lib/menu';
-import { normalizeStaffRole } from '$lib/staffRoles';
+import { normalizeStaffRole, normalizeStaffRoles } from '$lib/staffRoles';
 import {
   getLocalProducts,
   setLocalProductAvailability
@@ -47,10 +47,10 @@ export const GET: RequestHandler = async ({ locals }) => {
 };
 
 export const PATCH: RequestHandler = async ({ locals, request }) => {
-  const role =
-    normalizeStaffRole(locals.user?.app_metadata.role) ??
-    normalizeStaffRole(locals.demoRole);
-  if (role !== 'admin') {
+  const roles = locals.user
+    ? normalizeStaffRoles([locals.user.app_metadata.role, locals.user.app_metadata.roles])
+    : normalizeStaffRoles(locals.demoRole);
+  if (!roles.includes('admin')) {
     return json({ message: 'Solo administración puede cambiar la disponibilidad del menú.' }, { status: 403 });
   }
 

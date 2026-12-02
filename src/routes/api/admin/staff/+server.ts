@@ -1,13 +1,17 @@
 import { json } from '@sveltejs/kit';
 import { getSupabaseAdminClient } from '$lib/server/supabaseAdmin';
-import { normalizeStaffRole } from '$lib/staffRoles';
+import { normalizeStaffRoles } from '$lib/staffRoles';
 import type { RequestHandler } from './$types';
 
 const staffRoles = new Set(['admin', 'mesero', 'cocina', 'caja']);
+const demoEmail = 'demo@cantuta.pe';
 
 export const POST: RequestHandler = async ({ locals, request, url }) => {
-  const requesterRole = normalizeStaffRole(locals.user?.app_metadata.role);
-  if (!locals.user || requesterRole !== 'admin') {
+  const requesterRoles = normalizeStaffRoles([
+    locals.user?.app_metadata.role,
+    locals.user?.app_metadata.roles
+  ]);
+  if (!locals.user || !requesterRoles.includes('admin')) {
     return json({ message: 'Solo un administrador autenticado puede crear cuentas de personal.' }, { status: 403 });
   }
 
@@ -28,15 +32,27 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
 
   const name = 'nombre' in body && typeof body.nombre === 'string' ? body.nombre.trim() : '';
   const email = 'correo' in body && typeof body.correo === 'string' ? body.correo.trim().toLowerCase() : '';
-  const role = 'rol' in body && typeof body.rol === 'string' ? body.rol : '';
+  const requestedRoles = 'roles' in body ? body.roles : 'rol' in body ? [body.rol] : [];
+  const roles = normalizeStaffRoles(requestedRoles);
   if (name.length < 2 || name.length > 100) {
     return json({ message: 'El nombre debe tener entre 2 y 100 caracteres.' }, { status: 400 });
   }
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
     return json({ message: 'Ingresa un correo electrónico válido.' }, { status: 400 });
   }
-  if (!staffRoles.has(role)) {
-    return json({ message: 'Selecciona un rol de personal válido.' }, { status: 400 });
+  if (email === demoEmail) {
+    return json({ message: 'La cuenta demo es pública y no puede recibir permisos de personal. Usa un correo personal.' }, { status: 400 });
+  }
+  if (
+    !Array.isArray(requestedRoles) ||
+    roles.length !== requestedRoles.length ||
+    roles.some((role) => !staffRoles.has(role)) ||
+    (roles.includes('admin') && roles.length > 1)
+  ) {
+    return json({ message: 'Selecciona uno o más perfiles válidos; Administrador debe asignarse por separado.' }, { status: 400 });
+  }
+  if (!roles.length) {
+    return json({ message: 'Selecciona al menos un perfil para la cuenta.' }, { status: 400 });
   }
 
   const adminClient = getSupabaseAdminClient();
@@ -47,38 +63,57 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
   }
 
   try {
-    const { data: invitation, error: inviteError } = await adminClient.auth.admin.inviteUserByEmail(email, {
-      data: { full_name: name },
-      redirectTo: new URL('/auth/login', url.origin).toString()
+    const { data: existingUsers, error: listError } = await adminClient.auth.admin.listUsers({
+      page: 1,
+      perPage: 1000
     });
-
-    if (inviteError) {
-      console.error('Supabase no pudo invitar al miembro del personal:', inviteError.message);
-      return json(
-        { message: inviteError.status === 422 ? 'Ya existe una cuenta con ese correo.' : 'No se pudo enviar la invitación.' },
-        { status: inviteError.status === 422 ? 409 : 503 }
-      );
+    if (listError) {
+      console.error('No se pudo comprobar si ya existe la cuenta del personal:', listError.message);
+      return json({ message: 'No se pudo comprobar la cuenta del personal.' }, { status: 503 });
     }
 
-    const user = invitation.user;
+    let user = existingUsers.users.find((candidate) => candidate.email?.toLowerCase() === email) ?? null;
+    const updatedExisting = Boolean(user);
     if (!user) {
-      console.error('Supabase aceptó una invitación sin devolver el usuario invitado.');
-      return json({ message: 'Supabase no devolvió la cuenta creada.' }, { status: 502 });
+      const { data: invitation, error: inviteError } = await adminClient.auth.admin.inviteUserByEmail(email, {
+        data: { full_name: name },
+        redirectTo: new URL('/auth/login', url.origin).toString()
+      });
+
+      if (inviteError) {
+        console.error('Supabase no pudo invitar al miembro del personal:', inviteError.message);
+        return json(
+          { message: inviteError.status === 422 ? 'No se pudo crear la invitación para esa cuenta.' : 'No se pudo enviar la invitación.' },
+          { status: inviteError.status === 422 ? 409 : 503 }
+        );
+      }
+      user = invitation.user;
     }
 
+    if (!user) {
+      console.error('Supabase no devolvió la cuenta invitada.');
+      return json({ message: 'Supabase no devolvió la cuenta del personal.' }, { status: 502 });
+    }
+
+    const { role: _previousRole, roles: _previousRoles, ...otherMetadata } = user.app_metadata;
+    const appMetadata = roles.length === 1
+      ? { ...otherMetadata, role: roles[0], roles }
+      : { ...otherMetadata, roles };
     const { error: roleError } = await adminClient.auth.admin.updateUserById(user.id, {
-      app_metadata: { ...user.app_metadata, role }
+      app_metadata: appMetadata
     });
     if (roleError) {
-      console.error('No se pudo asignar el rol a la cuenta invitada:', roleError.message);
-      const { error: cleanupError } = await adminClient.auth.admin.deleteUser(user.id);
-      if (cleanupError) {
-        console.error('No se pudo eliminar la invitación sin rol:', cleanupError.message);
+      console.error('No se pudieron asignar los perfiles a la cuenta:', roleError.message);
+      if (!updatedExisting) {
+        const { error: cleanupError } = await adminClient.auth.admin.deleteUser(user.id);
+        if (cleanupError) {
+          console.error('No se pudo eliminar la invitación sin perfiles:', cleanupError.message);
+        }
       }
-      return json({ message: 'No se pudo asignar el rol; la invitación fue cancelada si Supabase lo permitió.' }, { status: 503 });
+      return json({ message: 'No se pudieron asignar los perfiles a la cuenta.' }, { status: 503 });
     }
 
-    return json({ success: true, email, role }, { status: 201 });
+    return json({ success: true, email, roles, updatedExisting }, { status: updatedExisting ? 200 : 201 });
   } catch (error) {
     console.error('Falló la creación de la cuenta del personal:', error);
     return json({ message: 'No se pudo crear la cuenta del personal.' }, { status: 503 });

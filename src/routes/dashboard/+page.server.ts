@@ -1,6 +1,6 @@
 ﻿import { dev } from '$app/environment';
 import { isRedirect, redirect } from '@sveltejs/kit';
-import { canAccessStaffRole, normalizeStaffRole } from '$lib/staffRoles';
+import { canAccessStaffRole, normalizeStaffRole, normalizeStaffRoles } from '$lib/staffRoles';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = ({ locals, url }) => {
@@ -11,18 +11,22 @@ export const load: PageServerLoad = ({ locals, url }) => {
       redirect(303, '/auth/login?error=authentication_required');
     }
 
-    const authenticatedRole =
-      normalizeStaffRole(locals.user?.app_metadata.role);
+    const authenticatedRoles = normalizeStaffRoles([
+      locals.user?.app_metadata.role,
+      locals.user?.app_metadata.roles
+    ]);
     const cookieRole = normalizeStaffRole(locals.demoRole);
     const requestedRole = normalizeStaffRole(rolSolicitado);
     const rol =
-      authenticatedRole ??
+      requestedRole && canAccessStaffRole(locals.user?.email, authenticatedRoles, requestedRole)
+        ? requestedRole
+        : authenticatedRoles[0] ??
       cookieRole ??
       (dev && locals.authMode === 'demo' ? requestedRole ?? 'admin' : null);
 
     if (!rol) redirect(303, '/auth/login?error=staff_not_authorized');
 
-    if (authenticatedRole && rolSolicitado && !canAccessStaffRole(locals.user?.email, authenticatedRole, requestedRole)) {
+    if (authenticatedRoles.length && rolSolicitado && !canAccessStaffRole(locals.user?.email, authenticatedRoles, requestedRole)) {
       redirect(303, '/auth/login?error=role_mismatch');
     }
     if (cookieRole && rolSolicitado && requestedRole !== cookieRole) {

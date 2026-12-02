@@ -1,5 +1,5 @@
 ﻿import { redirect } from '@sveltejs/kit';
-import { canAccessStaffRole, normalizeStaffRole } from '$lib/staffRoles';
+import { canAccessStaffRole, normalizeStaffRole, normalizeStaffRoles } from '$lib/staffRoles';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async ({ locals, url }) => {
@@ -43,9 +43,12 @@ export const GET: RequestHandler = async ({ locals, url }) => {
     redirect(303, `/auth/login?error=oauth_callback_failed&role=${encodeURIComponent(role)}`);
   }
 
-  const assignedRole = normalizeStaffRole(data.user.app_metadata.role);
+  const assignedRoles = normalizeStaffRoles([
+    data.user.app_metadata.role,
+    data.user.app_metadata.roles
+  ]);
 
-  if (!canAccessStaffRole(data.user.email, assignedRole, requestedRole)) {
+  if (!canAccessStaffRole(data.user.email, assignedRoles, requestedRole)) {
     try {
       const { error: signOutError } = await locals.supabase.auth.signOut();
       if (signOutError) {
@@ -57,7 +60,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
     redirect(303, `/auth/login?error=staff_not_authorized&role=${encodeURIComponent(role)}`);
   }
 
-  redirect(303, '/dashboard');
+  redirect(303, `/dashboard?role=${encodeURIComponent(requestedRole)}`);
 };
 
 

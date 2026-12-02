@@ -7,15 +7,16 @@ import {
 } from '$lib/menu';
 import { addLocalOrder, getLocalOrders, getLocalProducts } from '$lib/server/restaurantStore';
 import { insertOrder, listOrders } from '$lib/server/db';
-import { normalizeStaffRole } from '$lib/staffRoles';
+import { normalizeStaffRole, normalizeStaffRoles } from '$lib/staffRoles';
 import type { RequestHandler } from './$types';
 
-function staffRole(locals: App.Locals) {
-  return normalizeStaffRole(locals.user?.app_metadata.role) ??
-    normalizeStaffRole(locals.demoRole);
+function staffRoles(locals: App.Locals) {
+  return locals.user
+    ? normalizeStaffRoles([locals.user.app_metadata.role, locals.user.app_metadata.roles])
+    : normalizeStaffRoles(locals.demoRole);
 }
 
-function ordersForRole(orders: RestaurantOrder[], role: ReturnType<typeof staffRole>) {
+function ordersForRole(orders: RestaurantOrder[], role: ReturnType<typeof normalizeStaffRole>) {
   if (role === 'admin' || !role) return orders;
   if (role === 'cocina') {
     return orders.filter((order) => order.estado !== 'completed' && order.cocinaEstado !== 'ready');
@@ -91,17 +92,23 @@ function mapDbOrder(row: Record<string, unknown>): RestaurantOrder {
   };
 }
 
-export const GET: RequestHandler = async ({ locals }) => {
-  const role = staffRole(locals);
-  if (!role) {
+export const GET: RequestHandler = async ({ locals, url }) => {
+  const roles = staffRoles(locals);
+  if (!roles.length) {
     return json({ message: 'Necesitas una sesión de personal para consultar pedidos.' }, { status: 403 });
+  }
+  const requestedRole = url.searchParams.has('role')
+    ? normalizeStaffRole(url.searchParams.get('role'))
+    : roles[0];
+  if (!requestedRole || (!roles.includes('admin') && !roles.includes(requestedRole))) {
+    return json({ message: 'Tu cuenta no tiene acceso a ese perfil.' }, { status: 403 });
   }
 
   if (!locals.supabase) {
     if (locals.authMode !== 'demo') {
       return json({ message: 'Supabase no está conectado; no se consultaron pedidos.' }, { status: 503 });
     }
-    return json({ orders: ordersForRole(getLocalOrders(), role) });
+    return json({ orders: ordersForRole(getLocalOrders(), requestedRole) });
   }
 
   try {
@@ -112,7 +119,7 @@ export const GET: RequestHandler = async ({ locals }) => {
       return json({ message: 'No se pudieron consultar los pedidos.' }, { status: 503 });
     }
 
-    return json({ orders: ordersForRole((data ?? []).map(mapDbOrder), role) });
+    return json({ orders: ordersForRole((data ?? []).map(mapDbOrder), requestedRole) });
   } catch (error) {
     console.error('Falló la consulta de pedidos:', error);
     return json({ message: 'No se pudieron consultar los pedidos.' }, { status: 503 });
@@ -159,7 +166,7 @@ export const POST: RequestHandler = async ({ locals, request }) => {
     return json({ message: 'Selecciona delivery o consumo en mesa.' }, { status: 400 });
   }
   if ('modoMesero' in body && body.modoMesero === true &&
-      (staffRole(locals) !== 'mesero' || orderType !== 'mesa')) {
+      (!staffRoles(locals).includes('mesero') || orderType !== 'mesa')) {
     return json({ message: 'El registro privado de mesa requiere una sesión de mesero.' }, { status: 403 });
   }
   const customerName = submittedName.trim();

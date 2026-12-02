@@ -3,7 +3,7 @@ import { updateLocalOrder } from '$lib/server/restaurantStore';
 import { updateOrder as updateDatabaseOrder } from '$lib/server/db';
 import {
   canPerformStaffOrderAction,
-  normalizeStaffRole,
+  normalizeStaffRoles,
   type StaffOrderAction
 } from '$lib/staffRoles';
 import type { RestaurantOrder } from '$lib/menu';
@@ -50,10 +50,10 @@ function mapDbOrder(row: Record<string, unknown>): RestaurantOrder {
 }
 
 export const PATCH: RequestHandler = async ({ locals, params, request }) => {
-  const role =
-    normalizeStaffRole(locals.user?.app_metadata.role) ??
-    normalizeStaffRole(locals.demoRole);
-  if (!role) {
+  const roles = locals.user
+    ? normalizeStaffRoles([locals.user.app_metadata.role, locals.user.app_metadata.roles])
+    : normalizeStaffRoles(locals.demoRole);
+  if (!roles.length) {
     return json({ message: 'Necesitas una sesión de personal para actualizar pedidos.' }, { status: 403 });
   }
 
@@ -69,7 +69,7 @@ export const PATCH: RequestHandler = async ({ locals, params, request }) => {
   }
 
   const action = body.action as StaffOrderAction;
-  if (!canPerformStaffOrderAction(role, action)) {
+  if (!canPerformStaffOrderAction(roles, action)) {
     return json({ message: 'Tu perfil no tiene permisos para realizar esta acción.' }, { status: 403 });
   }
 
