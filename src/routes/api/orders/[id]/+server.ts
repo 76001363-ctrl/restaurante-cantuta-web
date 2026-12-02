@@ -104,9 +104,16 @@ export const PATCH: RequestHandler = async ({ locals, params, request }) => {
     const { data, error } = await updateDatabaseOrder(locals.supabase, params.id, action, payment);
     if (error) {
       console.error('No se pudo actualizar el estado del pedido en Supabase:', error.message);
-      return json({ message: 'No se pudo actualizar el pedido o su estado ya cambió.' }, {
-        status: error.code === 'PGRST116' ? 409 : 503
-      });
+      if (error.code === 'PGRST116') {
+        return json({ message: 'El pedido cambió de estado o ya no está disponible. Actualiza el panel.' }, { status: 409 });
+      }
+      if (error.code === '42501') {
+        return json({ message: 'Supabase denegó el cambio. Revisa los permisos del personal y vuelve a iniciar sesión.' }, { status: 403 });
+      }
+      if (error.code === 'P0001' || error.code === '23514') {
+        return json({ message: 'La base de datos no permite ese cambio de estado. Actualiza el panel y verifica el flujo del pedido.' }, { status: 409 });
+      }
+      return json({ message: 'No se pudo guardar el cambio en la base de datos. Inténtalo nuevamente.' }, { status: 503 });
     }
     return json({ order: mapDbOrder(data) });
   } catch (error) {
