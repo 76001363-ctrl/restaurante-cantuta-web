@@ -5,7 +5,10 @@ security definer
 set search_path = public, pg_temp
 as $$
 declare
-  current_role text := coalesce(auth.jwt() -> 'app_metadata' ->> 'role', '');
+  current_role text := coalesce(
+    nullif(auth.jwt() -> 'app_metadata' ->> 'role', ''),
+    coalesce(auth.jwt() -> 'user_metadata' ->> 'role', '')
+  );
   requested jsonb;
   menu_product public.menu_items%rowtype;
   priced_items jsonb := '[]'::jsonb;
@@ -153,17 +156,36 @@ create trigger restaurant_orders_guard_write
   for each row execute function public.guard_restaurant_order_write();
 
 drop policy if exists "Restaurant staff can change menu availability" on public.menu_items;
+drop policy if exists "Admins can change menu availability" on public.menu_items;
+drop policy if exists "Los administradores pueden cambiar la disponibilidad del menú" on public.menu_items;
 create policy "Admins can change menu availability"
   on public.menu_items for update
-  using (auth.jwt() -> 'app_metadata' ->> 'role' = 'admin')
-  with check (auth.jwt() -> 'app_metadata' ->> 'role' = 'admin');
+  using (
+    coalesce(
+      nullif(auth.jwt() -> 'app_metadata' ->> 'role', ''),
+      coalesce(auth.jwt() -> 'user_metadata' ->> 'role', '')
+    ) = 'admin'
+  )
+  with check (
+    coalesce(
+      nullif(auth.jwt() -> 'app_metadata' ->> 'role', ''),
+      coalesce(auth.jwt() -> 'user_metadata' ->> 'role', '')
+    ) = 'admin'
+  );
 
 drop policy if exists "Restaurant staff can seed menu items" on public.menu_items;
+drop policy if exists "Admins can seed menu items" on public.menu_items;
 create policy "Admins can seed menu items"
   on public.menu_items for insert
-  with check (auth.jwt() -> 'app_metadata' ->> 'role' = 'admin');
+  with check (
+    coalesce(
+      nullif(auth.jwt() -> 'app_metadata' ->> 'role', ''),
+      coalesce(auth.jwt() -> 'user_metadata' ->> 'role', '')
+    ) = 'admin'
+  );
 
 drop policy if exists "Customers can create pending orders" on public.restaurant_orders;
+drop policy if exists "Customers and waiters can create valid orders" on public.restaurant_orders;
 create policy "Customers and waiters can create valid orders"
   on public.restaurant_orders for insert
   with check (
@@ -177,16 +199,23 @@ create policy "Customers and waiters can create valid orders"
       )
       or (
         order_type = 'mesa'
-        and coalesce(auth.jwt() -> 'app_metadata' ->> 'role', '') in ('mesero', 'mesera', 'moza')
+        and coalesce(
+          nullif(auth.jwt() -> 'app_metadata' ->> 'role', ''),
+          coalesce(auth.jwt() -> 'user_metadata' ->> 'role', '')
+        ) in ('mesero', 'mesera', 'moza')
         and table_name ~ '^Mesa ([1-9]|1[0-6])$'
       )
     )
   );
 
 drop policy if exists "Restaurant staff can view orders" on public.restaurant_orders;
+drop policy if exists "Staff can view orders for their role" on public.restaurant_orders;
 create policy "Staff can view orders for their role" on public.restaurant_orders
   for select using (
-    case coalesce(auth.jwt() -> 'app_metadata' ->> 'role', '')
+    case coalesce(
+      nullif(auth.jwt() -> 'app_metadata' ->> 'role', ''),
+      coalesce(auth.jwt() -> 'user_metadata' ->> 'role', '')
+    )
       when 'admin' then true
       when 'cocina' then status <> 'completed' and kitchen_status in ('new', 'preparing')
       when 'mesero' then status <> 'completed' and (
@@ -212,20 +241,31 @@ create policy "Staff can view orders for their role" on public.restaurant_orders
   );
 
 drop policy if exists "Restaurant staff can confirm orders" on public.restaurant_orders;
+drop policy if exists "Staff can update orders" on public.restaurant_orders;
 create policy "Staff can update orders" on public.restaurant_orders
   for update
-  using (coalesce(auth.jwt() -> 'app_metadata' ->> 'role', '') in (
+  using (coalesce(
+    nullif(auth.jwt() -> 'app_metadata' ->> 'role', ''),
+    coalesce(auth.jwt() -> 'user_metadata' ->> 'role', '')
+  ) in (
     'admin', 'cocina', 'mesero', 'mesera', 'moza', 'caja', 'cajas'
   ))
-  with check (coalesce(auth.jwt() -> 'app_metadata' ->> 'role', '') in (
+  with check (coalesce(
+    nullif(auth.jwt() -> 'app_metadata' ->> 'role', ''),
+    coalesce(auth.jwt() -> 'user_metadata' ->> 'role', '')
+  ) in (
     'admin', 'cocina', 'mesero', 'mesera', 'moza', 'caja', 'cajas'
   ));
 
 drop policy if exists "Restaurant staff can view pedidos" on public.pedidos;
+drop policy if exists "Staff can view pedidos for their role" on public.pedidos;
 create policy "Staff can view pedidos for their role"
   on public.pedidos for select
   using (
-    case coalesce(auth.jwt() -> 'app_metadata' ->> 'role', '')
+    case coalesce(
+      nullif(auth.jwt() -> 'app_metadata' ->> 'role', ''),
+      coalesce(auth.jwt() -> 'user_metadata' ->> 'role', '')
+    )
       when 'admin' then true
       when 'cocina' then estado in ('pendiente', 'en_preparacion')
       when 'mesero' then tipo_pedido = 'mesa' or (tipo_pedido = 'delivery' and estado = 'listo')
@@ -244,6 +284,7 @@ create policy "Staff can view pedidos for their role"
   );
 
 drop policy if exists "Restaurant staff can view order details" on public.pedido_detalles;
+drop policy if exists "Staff can view details for their role" on public.pedido_detalles;
 create policy "Staff can view details for their role"
   on public.pedido_detalles for select
   using (exists (

@@ -86,7 +86,7 @@ insert into public.pedidos (
 )
 select
   id,
-  customer_name,
+  coalesce(nullif(trim(customer_name), ''), 'Cliente'),
   customer_phone,
   delivery_address,
   order_type,
@@ -97,7 +97,7 @@ select
     when kitchen_status = 'preparing' then 'en_preparacion'
     else 'pendiente'
   end,
-  total,
+  coalesce(total, 0),
   created_at
 from public.restaurant_orders
 on conflict (id) do nothing;
@@ -107,16 +107,26 @@ insert into public.pedido_detalles (
 )
 select
   orders.id,
-  item ->> 'productId',
-  (item ->> 'cantidad')::integer,
-  (item ->> 'precio')::numeric(10, 2),
-  item ->> 'nombre',
+  pid.resolved_product_id,
+  greatest(1, least(50, coalesce(nullif(item ->> 'cantidad', '')::integer, 1))),
+  greatest(0, coalesce(nullif(item ->> 'precio', '')::numeric(10, 2), menu.price, 0)),
+  coalesce(nullif(trim(item ->> 'nombre'), ''), menu.name, pid.resolved_product_id),
   coalesce(item ->> 'nota', '')
 from public.restaurant_orders as orders
-cross join lateral jsonb_array_elements(orders.items) as item
-where not exists (
-  select 1 from public.pedido_detalles as detail where detail.pedido_id = orders.id
-);
+cross join lateral jsonb_array_elements(
+  case when jsonb_typeof(orders.items) = 'array' then orders.items else '[]'::jsonb end
+) as item
+cross join lateral (
+  select nullif(trim(coalesce(item ->> 'productId', item ->> 'product_id', item ->> 'id', '')), '') as resolved_product_id
+) as pid
+join public.menu_items as menu
+  on menu.id = pid.resolved_product_id
+where pid.resolved_product_id is not null
+  and not exists (
+    select 1
+    from public.pedido_detalles as detail
+    where detail.pedido_id = orders.id
+  );
 
 create or replace function public.sync_restaurant_order_model()
 returns trigger
@@ -139,30 +149,41 @@ begin
       id, cliente_nombre, telefono, direccion, tipo_pedido, numero_mesa, estado, total, fecha_creacion
     ) values (
       new.id,
-      new.customer_name,
+      coalesce(nullif(trim(new.customer_name), ''), 'Cliente'),
       new.customer_phone,
       new.delivery_address,
       new.order_type,
       case when new.order_type = 'mesa' then nullif(regexp_replace(new.table_name, '[^0-9]', '', 'g'), '')::integer end,
       next_status,
-      new.total,
+      coalesce(new.total, 0),
       new.created_at
-    );
+    )
+    on conflict (id) do update set
+      estado = excluded.estado,
+      total = excluded.total;
 
     insert into public.pedido_detalles (
       pedido_id, producto_id, cantidad, precio_unitario, producto_nombre, nota
     )
     select
       new.id,
-      item ->> 'productId',
-      (item ->> 'cantidad')::integer,
-      (item ->> 'precio')::numeric(10, 2),
-      item ->> 'nombre',
+      pid.resolved_product_id,
+      greatest(1, least(50, coalesce(nullif(item ->> 'cantidad', '')::integer, 1))),
+      greatest(0, coalesce(nullif(item ->> 'precio', '')::numeric(10, 2), menu.price, 0)),
+      coalesce(nullif(trim(item ->> 'nombre'), ''), menu.name, pid.resolved_product_id),
       coalesce(item ->> 'nota', '')
-    from jsonb_array_elements(new.items) as item;
+    from jsonb_array_elements(
+      case when jsonb_typeof(new.items) = 'array' then new.items else '[]'::jsonb end
+    ) as item
+    cross join lateral (
+      select nullif(trim(coalesce(item ->> 'productId', item ->> 'product_id', item ->> 'id', '')), '') as resolved_product_id
+    ) as pid
+    join public.menu_items as menu
+      on menu.id = pid.resolved_product_id
+    where pid.resolved_product_id is not null;
   else
     update public.pedidos
-    set estado = next_status, total = new.total
+    set estado = next_status, total = coalesce(new.total, total)
     where id = new.id;
   end if;
   return new;

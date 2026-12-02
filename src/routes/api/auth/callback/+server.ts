@@ -1,5 +1,5 @@
-import { redirect } from '@sveltejs/kit';
-import { normalizeStaffRole } from '$lib/staffRoles';
+﻿import { redirect } from '@sveltejs/kit';
+import { canAccessStaffRole, normalizeStaffRole } from '$lib/staffRoles';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async ({ locals, url }) => {
@@ -45,7 +45,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 
   const assignedRole = normalizeStaffRole(data.user.app_metadata.role);
 
-  if (!assignedRole || assignedRole !== requestedRole) {
+  if (!canAccessStaffRole(data.user.email, assignedRole, requestedRole)) {
     try {
       const { error: signOutError } = await locals.supabase.auth.signOut();
       if (signOutError) {
@@ -59,3 +59,6 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 
   redirect(303, '/dashboard');
 };
+
+
+

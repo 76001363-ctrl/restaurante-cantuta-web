@@ -1,6 +1,6 @@
-import { dev } from '$app/environment';
+﻿import { dev } from '$app/environment';
 import { isRedirect, redirect } from '@sveltejs/kit';
-import { normalizeStaffRole } from '$lib/staffRoles';
+import { canAccessStaffRole, normalizeStaffRole } from '$lib/staffRoles';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = ({ locals, url }) => {
@@ -22,7 +22,7 @@ export const load: PageServerLoad = ({ locals, url }) => {
 
     if (!rol) redirect(303, '/auth/login?error=staff_not_authorized');
 
-    if (authenticatedRole && rolSolicitado && requestedRole !== authenticatedRole) {
+    if (authenticatedRole && rolSolicitado && !canAccessStaffRole(locals.user?.email, authenticatedRole, requestedRole)) {
       redirect(303, '/auth/login?error=role_mismatch');
     }
     if (cookieRole && rolSolicitado && requestedRole !== cookieRole) {
@@ -43,3 +43,4 @@ export const load: PageServerLoad = ({ locals, url }) => {
     throw error;
   }
 };
+

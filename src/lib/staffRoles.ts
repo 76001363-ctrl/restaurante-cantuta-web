@@ -15,6 +15,15 @@ export function normalizeStaffRole(value: unknown): StaffRole | null {
   return null;
 }
 
+export function canAccessStaffRole(
+  _email: unknown,
+  assignedRole: StaffRole | null,
+  requestedRole: StaffRole | null
+): boolean {
+  if (!assignedRole || !requestedRole) return false;
+  return assignedRole === 'admin' || assignedRole === requestedRole;
+}
+
 export function canPerformStaffOrderAction(
   role: StaffRole,
   action: StaffOrderAction

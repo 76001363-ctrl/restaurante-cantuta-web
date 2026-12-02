@@ -8,16 +8,8 @@ import {
 import type { RequestHandler } from './$types';
 
 function mapDbProduct(row: Record<string, unknown>, fallback: MenuProduct): MenuProduct {
-  const category = row.category === 'Bebidas' || row.category === 'Postres' || row.category === 'Cervezas'
-    ? row.category
-    : 'Comidas';
   return {
     ...fallback,
-    nombre: typeof row.name === 'string' ? row.name : fallback.nombre,
-    precio: Number.isFinite(Number(row.price)) ? Number(row.price) : fallback.precio,
-    imagen: typeof row.image === 'string' ? row.image : fallback.imagen,
-    categoria: category,
-    tipoMenu: category === 'Comidas' ? fallback.tipoMenu : category === 'Postres' ? 'Postres' : 'Bebidas',
     available: typeof row.available === 'boolean' ? row.available : fallback.available
   };
 }
@@ -39,19 +31,13 @@ export const GET: RequestHandler = async ({ locals }) => {
       return json({ message: 'No se pudo consultar la disponibilidad del menú.' }, { status: 503 });
     }
 
-    const fallbacks = new Map(menuProducts.map((product) => [product.id, product]));
+    const databaseProducts = new Map(
+      (data ?? []).map((row) => [String(row.id), row as Record<string, unknown>])
+    );
     return json({
-      products: (data ?? []).map((row) => {
-        const fallback = fallbacks.get(row.id) ?? {
-          id: row.id,
-          nombre: row.name,
-          precio: Number(row.price),
-          imagen: row.image,
-          categoria: 'Comidas' as const,
-          tipoMenu: 'Fondos' as const,
-          available: Boolean(row.available)
-        };
-        return mapDbProduct(row, fallback);
+      products: menuProducts.map((fallback) => {
+        const row = databaseProducts.get(fallback.id);
+        return row ? mapDbProduct(row, fallback) : fallback;
       })
     });
   } catch (error) {

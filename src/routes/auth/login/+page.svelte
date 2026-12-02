@@ -1,8 +1,8 @@
-<script lang="ts">
+﻿<script lang="ts">
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { getSupabaseBrowserClient } from '$lib/supabaseClient';
-  import { normalizeStaffRole } from '$lib/staffRoles';
+  import { canAccessStaffRole, normalizeStaffRole } from '$lib/staffRoles';
   import type { PageData } from './$types';
 
   type RoleOption = {
@@ -198,7 +198,8 @@
       }
 
       const assignedRole = normalizeStaffRole(resultado.user.app_metadata.role);
-      if (!assignedRole || assignedRole !== normalizeStaffRole(rol)) {
+      const targetRole = normalizeStaffRole(rol);
+      if (!canAccessStaffRole(resultado.user.email, assignedRole, targetRole)) {
         const { error: signOutError } = await supabase.auth.signOut();
         if (signOutError) {
           console.error('No se pudo cerrar la sesión sin permisos:', signOutError.message);
@@ -482,3 +483,5 @@
     <span>Una experiencia hecha en Muruhuay <span aria-hidden="true">♥</span></span>
   </footer>
 </main>
+
+
